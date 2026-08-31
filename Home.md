@@ -92,6 +92,7 @@ src/
 - Directories `/var/lib/jams`, `/var/mail/vhosts/` (see [Initial Setup](#initial-setup))
 - A TLS Certificate and Private Key (for IMAP4S and STARTTLS)
 - `CAP_NET_BIND_SERVICE` to bind ports below 1024
+- `JAMS_PEPPER` to be set as an environment variable
 
 ---
 
@@ -147,14 +148,44 @@ sudo openssl req -x509 -newkey rsa:4096 \
 4. Add Users
 The SQLite DB is created automatically by JAMS at `/var/lib/jams/users.db` or next to the mailserver binary on first run. The Schema is as follows:
 ```sql
-CREATE TABLE users (
-	username TEXT PRIMARY KEY,
-	hash TEXT NOT NULL,
-	salt TEXT NOT NULL,
-	iterations INTEGER NOT NULL,
-	active INTEGER NOT NULL DEFAULT 1,
-	created_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS users (
+    username TEXT PRIMARY KEY,
+    hash TEXT NOT NULL,
+    iterations INTEGER NOT NULL DEFAULT 100000,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    last_known_ip TEXT
 );
+
+CREATE TABLE IF NOT EXISTS aliases (
+    alias TEXT PRIMARY KEY, -- full address
+    username TEXT NOT NULL, -- target account
+    active INTEGER NOT NULL DEFAULT 1,
+    max_uses INTEGER,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS alias_allowed_domains (
+    alias TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    PRIMARY KEY (alias, domain),
+    FOREIGN KEY (alias) REFERENCES aliases(alias) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS message_purge_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alias TEXT NOT NULL,
+    username TEXT NOT NULL,
+    maildir_path TEXT NOT NULL,
+    purge_at INTEGER NOT NULL,
+    FOREIGN KEY (alias) REFERENCES aliases(alias) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_purge_queue_time ON message_purge_queue(purge_at);
+CREATE INDEX IF NOT EXISTS idx_aliases_username ON aliases(username);
 ```
 
 <br> 
@@ -182,13 +213,12 @@ if (!user_create) {
 
 | Flag                 | Default                  | Description          |
 | -------------------- | ------------------------ | -------------------- |
-| `--smtp-port <port>` | 25                       | Inbound ESMTP Port   |
-| `--db <path>`        | `/var/lib/jams/users.db` | Path to User DB      |
+| `--no-logs`          | —                        | Disable logging      |
 | `--help`             | —                        | Print Usage and Exit |
 
 #### Example
 ```sh
-./build/mailserver --smtp-port 25 --db ./users.db
+./build/mailserver --no-logs
 ```
 
 The server will print the start banner, initialise all four listeners and run until an issued `SIGINT` or `SIGTERM` signal is received. All threads will then proceed to gracefully shutdown.
@@ -203,12 +233,19 @@ After=network.target
 [Service]
 Type=simple
 User=mailserver
+EnvironmentFile=/etc/jams/jams.env
 ExecStart=/usr/local/bin/mailserver --db /var/lib/jams/users.db
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
+```
+
+#### JAMS Environment File
+```env
+# /etc/jams/jams.env
+JAMS_PEPPER=6aacb5f1e60d31b6
 ```
 
 ```sh
