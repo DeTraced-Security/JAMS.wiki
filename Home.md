@@ -248,7 +248,9 @@ WantedBy=multi-user.target
 JAMS_PEPPER=6aacb5f1e60d31b6
 ```
 
+## Starting the daemon
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now jams
+sudo systemctl start jams
 ```
